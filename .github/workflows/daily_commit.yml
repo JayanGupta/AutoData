@@ -1,0 +1,181 @@
+name: Daily Automated Health Check & Metrics
+
+on:
+  schedule:
+    # Runs once daily at 12:00 UTC (17:30 IST)
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-health-check
+  cancel-in-progress: true
+
+jobs:
+  daily-health-check:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Backend Dependencies
+        working-directory: backend
+        run: python -m pip install -r requirements.txt pip-audit
+
+      - name: Run Backend Tests
+        id: backend_tests
+        working-directory: backend
+        continue-on-error: true
+        env:
+          AUTODATA_DATA_DIR: ${{ runner.temp }}/autodata-test
+        run: |
+          set +e
+          python -m unittest discover -s tests -v 2>&1 | tee "${{ runner.temp }}/backend_tests.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          summary=$(grep -E '^Ran [0-9]+ tests? in ' "${{ runner.temp }}/backend_tests.log" | tail -n 1 || true)
+          if [ -z "$summary" ]; then
+            summary="No summary captured"
+          fi
+          echo "summary=${summary}" >> "$GITHUB_OUTPUT"
+          exit $status
+
+      - name: Run Backend Dependency Audit
+        id: pip_audit
+        working-directory: backend
+        continue-on-error: true
+        run: python -m pip_audit -r requirements.txt
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: npm ci --no-audit
+
+      - name: Run Frontend Lint
+        id: fe_lint
+        working-directory: frontend
+        continue-on-error: true
+        run: npm run lint
+
+      - name: Run Frontend Build
+        id: fe_build
+        working-directory: frontend
+        continue-on-error: true
+        run: npm run build
+
+      - name: Run Frontend Typecheck
+        id: fe_typecheck
+        working-directory: frontend
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      - name: Run Frontend Security Audit
+        id: npm_audit
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Update System Metrics Report
+        env:
+          BE_TEST_OUTCOME: ${{ steps.backend_tests.outcome }}
+          BE_TEST_SUMMARY: ${{ steps.backend_tests.outputs.summary }}
+          PIP_AUDIT_OUTCOME: ${{ steps.pip_audit.outcome }}
+          FE_LINT_OUTCOME: ${{ steps.fe_lint.outcome }}
+          FE_BUILD_OUTCOME: ${{ steps.fe_build.outcome }}
+          FE_TSC_OUTCOME: ${{ steps.fe_typecheck.outcome }}
+          NPM_AUDIT_OUTCOME: ${{ steps.npm_audit.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PYEOF'
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          def label(outcome: str) -> str:
+              return "Passed" if outcome == "success" else "Failed"
+
+          ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+          run_url = os.environ["RUN_URL"]
+
+          be_modules = sum(
+              1 for p in Path("backend/app").rglob("*.py") if p.name != "__init__.py"
+          )
+          be_test_files = sum(1 for _ in Path("backend/tests").rglob("test_*.py"))
+          fe_source_files = sum(
+              1
+              for root in (Path("frontend/app"), Path("frontend/src"))
+              for p in root.rglob("*")
+              if p.is_file() and p.suffix in {".ts", ".tsx"}
+          )
+          sample_datasets = sum(1 for _ in Path("sample_data").rglob("*.csv"))
+
+          content = "\n".join([
+              "# System Architecture & Automated Health Metrics",
+              "",
+              f"Last automated check: **{ts}** ([Workflow Run]({run_url}))",
+              "",
+              "## Automated Code & Security Checks",
+              "",
+              "| Check | Status | Details | Checked At |",
+              "| :--- | :--- | :--- | :--- |",
+              f"| **Backend Unit & API Tests** | {label(os.environ['BE_TEST_OUTCOME'])} | {os.environ.get('BE_TEST_SUMMARY', 'Completed')} | {ts} |",
+              f"| **Backend Dependency Audit (`pip-audit`)** | {label(os.environ['PIP_AUDIT_OUTCOME'])} | `backend/requirements.txt` | {ts} |",
+              f"| **Frontend ESLint** | {label(os.environ['FE_LINT_OUTCOME'])} | `npm run lint` | {ts} |",
+              f"| **Frontend Production Build** | {label(os.environ['FE_BUILD_OUTCOME'])} | `npm run build` | {ts} |",
+              f"| **Frontend TypeScript Check** | {label(os.environ['FE_TSC_OUTCOME'])} | `tsc --noEmit` | {ts} |",
+              f"| **Frontend Security Audit (`npm audit`)** | {label(os.environ['NPM_AUDIT_OUTCOME'])} | `--omit=dev --audit-level=high` | {ts} |",
+              "",
+              "## Codebase Inventory",
+              "",
+              "| Area | Count | Path |",
+              "| :--- | :--- | :--- |",
+              f"| **Backend Python Modules** | {be_modules} | `backend/app/` |",
+              f"| **Backend Test Files** | {be_test_files} | `backend/tests/` |",
+              f"| **Frontend TypeScript Files** | {fe_source_files} | `frontend/app/`, `frontend/src/` |",
+              f"| **Sample Datasets** | {sample_datasets} | `sample_data/` |",
+              "",
+              "*Updated automatically by the daily health-check workflow (`.github/workflows/daily_commit.yml`).*",
+              "",
+          ])
+
+          Path("docs").mkdir(parents=True, exist_ok=True)
+          Path("docs/SYSTEM_METRICS.md").write_text(content, encoding="utf-8")
+          PYEOF
+
+      - name: Commit & Push Updated Metrics
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "chore: update daily health check and system metrics [skip ci]"
+          commit_author: "JayanGupta <jayangupta455@gmail.com>"
+          commit_user_name: "JayanGupta"
+          commit_user_email: "jayangupta455@gmail.com"
+          file_pattern: "docs/SYSTEM_METRICS.md"
+
+      - name: Verify All Health Checks Passed
+        run: |
+          if [ "${{ steps.backend_tests.outcome }}" != "success" ] || \
+             [ "${{ steps.pip_audit.outcome }}" != "success" ] || \
+             [ "${{ steps.fe_lint.outcome }}" != "success" ] || \
+             [ "${{ steps.fe_build.outcome }}" != "success" ] || \
+             [ "${{ steps.fe_typecheck.outcome }}" != "success" ] || \
+             [ "${{ steps.npm_audit.outcome }}" != "success" ]; then
+            echo "One or more daily health checks failed. See docs/SYSTEM_METRICS.md and step logs above."
+            exit 1
+          fi
