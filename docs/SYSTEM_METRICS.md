@@ -1,17 +1,17 @@
 # System Architecture & Automated Health Metrics
 
-Last automated check: **2026-12-03 14:23:58 UTC** ([Workflow Run](https://github.com/JayanGupta/AutoData/actions/runs/47125946122))
+Last automated check: **2026-12-04 20:15:15 UTC** ([Workflow Run](https://github.com/JayanGupta/AutoData/actions/runs/47416519235))
 
 ## Automated Code & Security Checks
 
 | Check | Status | Details | Checked At |
 | :--- | :--- | :--- | :--- |
-| **Backend Unit & API Tests** | Passed | Ran 72 tests in 3.005s | 2026-12-03 14:23:58 UTC |
-| **Backend Dependency Audit (`pip-audit`)** | Passed | `backend/requirements.txt` | 2026-12-03 14:23:58 UTC |
-| **Frontend ESLint** | Passed | `npm run lint` | 2026-12-03 14:23:58 UTC |
-| **Frontend Production Build** | Passed | `npm run build` | 2026-12-03 14:23:58 UTC |
-| **Frontend TypeScript Check** | Passed | `tsc --noEmit` | 2026-12-03 14:23:58 UTC |
-| **Frontend Security Audit (`npm audit`)** | Passed | `--omit=dev --audit-level=high` | 2026-12-03 14:23:58 UTC |
+| **Backend Unit & API Tests** | Failed | Ran 72 tests in 0.728s | 2026-12-04 20:15:15 UTC |
+| **Backend Dependency Audit (`pip-audit`)** | Passed | `backend/requirements.txt` | 2026-12-04 20:15:15 UTC |
+| **Frontend ESLint** | Passed | `npm run lint` | 2026-12-04 20:15:15 UTC |
+| **Frontend Production Build** | Passed | `npm run build` | 2026-12-04 20:15:15 UTC |
+| **Frontend TypeScript Check** | Passed | `tsc --noEmit` | 2026-12-04 20:15:15 UTC |
+| **Frontend Security Audit (`npm audit`)** | Passed | `--omit=dev --audit-level=high` | 2026-12-04 20:15:15 UTC |
 
 ## Codebase Inventory
 
