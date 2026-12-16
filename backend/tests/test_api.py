@@ -84,6 +84,35 @@ class TestJobs(unittest.TestCase):
 
 
 class TestCleaning(unittest.TestCase):
+    def test_structured_history_and_failed_persistence(self):
+        snap = upload_sample()
+        path = '/api/datasets/' + snap['dataset']['id']
+        body = {'action': 'rename_column', 'column': 'product', 'value': 'item'}
+        preview = client.post(path + '/clean/preview', json=body)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()['rows_removed'], 0)
+        self.assertEqual(client.get(path + '/cleaning').json()['length'], 0)
+        body['expected_revision'] = preview.json()['revision']
+        applied = client.post(path + '/clean', json=body)
+        self.assertEqual(applied.status_code, 200, applied.text)
+        history = client.get(path + '/cleaning').json()
+        record = history['steps'][0]['transformation']
+        self.assertEqual(record['operation'], 'rename_column')
+        self.assertEqual(record['parameters'], {'column': 'product', 'value': 'item'})
+        self.assertEqual(record['input_revision'], preview.json()['revision'])
+        self.assertEqual(record['output_revision'], applied.json()['revision'])
+        self.assertEqual(record['summary']['columns_added'], ['item'])
+        self.assertEqual(client.post(path + '/clean', json=body).status_code, 409)
+        for endpoint, payload in [('/clean/undo', None),
+                                  ('/clean', {'action': 'drop_column', 'column': 'category'})]:
+            with self.subTest(endpoint=endpoint), patch('app.main.store.persist', side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):
+                    client.post(path + endpoint, json=payload)
+            self.assertEqual(client.get(path + '/cleaning').json(), history)
+            self.assertEqual(client.get(path).json()['revision'], applied.json()['revision'])
+        self.assertEqual(client.post(path + '/clean/undo').status_code, 200)
+        self.assertEqual(client.get(path + '/cleaning').json()['steps'], [])
+
     def test_review_key_duplicates_and_restore_order(self):
         rows = b"id,region,amount\n001,A,1\n001,A,9\n1,A,3\n001,B,4\n,B,2\n,B,8\n"
         snap = client.post("/api/datasets", files={"file": ("ids.csv", rows, "text/csv")}).json()

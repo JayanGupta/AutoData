@@ -552,6 +552,7 @@ def undo_clean(session_id: str, expected_revision: str | None = None):
     with session.clean_lock:
         check_revision(expected_revision, session.engine.revision)
         previous = session.engine
+        previous_entry = session.history[-1] if session.history else None
         restored = session.undo_clean()
         if restored is None:
             return {"ok": True, "undone": False}
@@ -559,7 +560,7 @@ def undo_clean(session_id: str, expected_revision: str | None = None):
         try:
             store.persist(session)
         except Exception:
-            session.history.append({"engine": engine, "description": description})
+            session.history.append(previous_entry)
             session.engine = previous
             raise
         snapshot = _snapshot(session.id)

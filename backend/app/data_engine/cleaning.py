@@ -29,7 +29,7 @@ def _coerce_numeric(series: pd.Series) -> pd.Series:
 
 def drop_column(df: pd.DataFrame, column: str) -> tuple[pd.DataFrame, str]:
     _require_column(df, column)
-    cleaned = df.drop(columns=[column]).reset_index(drop=True)
+    cleaned = df.drop(columns=[column])
     return cleaned, f"Dropped column '{column}'"
 
 
@@ -172,7 +172,7 @@ def drop_empty_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     cols_to_drop = [col for col in df.columns if df[col].isna().mean() >= threshold]
     if not cols_to_drop:
         return df.copy(), "No predominantly empty columns found"
-    cleaned = df.drop(columns=cols_to_drop).reset_index(drop=True)
+    cleaned = df.drop(columns=cols_to_drop)
     return cleaned, f"Dropped {len(cols_to_drop)} empty or >90% missing column{'s' if len(cols_to_drop) != 1 else ''} ({', '.join(cols_to_drop)})"
 
 
@@ -180,7 +180,7 @@ def drop_constant_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     cols_to_drop = [col for col in df.columns if df[col].nunique(dropna=False) <= 1]
     if not cols_to_drop:
         return df.copy(), "No constant columns found"
-    cleaned = df.drop(columns=cols_to_drop).reset_index(drop=True)
+    cleaned = df.drop(columns=cols_to_drop)
     return cleaned, f"Dropped {len(cols_to_drop)} constant column{'s' if len(cols_to_drop) != 1 else ''} ({', '.join(cols_to_drop)})"
 
 
