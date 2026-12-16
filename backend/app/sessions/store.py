@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 import uuid
-from copy import deepcopy
+from copy import copy, deepcopy
 
 from .. import config
 from ..data_engine import analyze
@@ -146,6 +146,17 @@ class SessionStore:
             favorite=session.favorite,
             owner=session.owner,
         )
+
+    def commit_recipe(self, session: DatasetSession, staged: DatasetSession) -> bool:
+        """Persist all steps before making any of them visible to readers."""
+        with self._lock:
+            if self._sessions.get(session.id) is not session or not can_access(session.owner):
+                return False
+            updated = copy(session)
+            updated.engine, updated.history = staged.engine, staged.history
+            self._persist(updated)
+            session.engine, session.history = updated.engine, updated.history
+            return True
 
     def persist(self, session: DatasetSession) -> None:
         """Public helper to persist an in-memory session after mutation."""

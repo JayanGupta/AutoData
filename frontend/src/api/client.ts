@@ -206,6 +206,26 @@ export function undoClean(id: string, revision: string): Promise<CleaningRespons
   return request<CleaningResponse | { ok: true; undone: false }>(`/datasets/${id}/clean/undo?expected_revision=${encodeURIComponent(revision)}`, { method: "POST" });
 }
 
+export function getRecipe(id: string, revision: string) {
+  return request<{ content: string }>(`/datasets/${id}/recipe?expected_revision=${encodeURIComponent(revision)}`);
+}
+
+export function previewRecipe(id: string, revision: string, content: string) {
+  return request<{ revision: string; reviews: Omit<CleanReview, "revision">[] }>(`/datasets/${id}/recipe/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content, expected_revision: revision }),
+  });
+}
+
+export function applyRecipe(id: string, revision: string, content: string) {
+  return request<{ ok: true }>(`/datasets/${id}/recipe/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content, expected_revision: revision }),
+  });
+}
+
 export function getCleaningHistory(id: string): Promise<CleaningHistory> {
   return request<CleaningHistory>(`/datasets/${id}/cleaning`);
 }
