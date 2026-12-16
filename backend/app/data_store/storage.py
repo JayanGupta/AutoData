@@ -81,6 +81,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sessions ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
     if "owner" not in existing:
         conn.execute("ALTER TABLE sessions ADD COLUMN owner TEXT")
+    history_columns = {row[1] for row in conn.execute("PRAGMA table_info(session_history)")}
+    if "transformation" not in history_columns:
+        conn.execute("ALTER TABLE session_history ADD COLUMN transformation TEXT")
 
 
 _FRAME_VERSION = b"autodata-json-1\n"
@@ -155,9 +158,10 @@ def dump_session(session_id: str, name: str, created_at: float, last_access: flo
         )
         conn.execute("DELETE FROM session_history WHERE session_id = ?", (session_id,))
         conn.executemany(
-            "INSERT INTO session_history (session_id, step, description, csv) VALUES (?, ?, ?, ?)",
+            "INSERT INTO session_history (session_id, step, description, csv, transformation) VALUES (?, ?, ?, ?, ?)",
             [
-                (session_id, i, entry["description"], sqlite3.Binary(_df_to_bytes(entry["df"])))
+                (session_id, i, entry["description"], sqlite3.Binary(_df_to_bytes(entry["df"])),
+                 json.dumps(entry["transformation"], allow_nan=False) if entry.get("transformation") else None)
                 for i, entry in enumerate(history)
             ],
         )
@@ -187,7 +191,7 @@ def load_session(session_id: str) -> dict[str, Any] | None:
             conn.close()
             return None
         hist_rows = conn.execute(
-            "SELECT step, description, csv FROM session_history WHERE session_id = ? ORDER BY step",
+            "SELECT step, description, csv, transformation FROM session_history WHERE session_id = ? ORDER BY step",
             (session_id,),
         ).fetchall()
         conv_row = conn.execute(
@@ -207,7 +211,8 @@ def load_session(session_id: str) -> dict[str, Any] | None:
         "favorite": bool(row[7]),
         "owner": row[8],
         "history": [
-            {"df": _bytes_to_df(h[2]), "description": h[1]}
+            {"df": _bytes_to_df(h[2]), "description": h[1],
+             "transformation": json.loads(h[3]) if h[3] else None}
             for h in hist_rows
         ],
         "conversation": json.loads(conv_row[0]) if conv_row else [],

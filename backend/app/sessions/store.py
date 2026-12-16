@@ -6,10 +6,12 @@ import logging
 import threading
 import time
 import uuid
+from copy import deepcopy
 
 from .. import config
 from ..data_engine import analyze
 from ..data_engine.cleaning import prepare_clean
+from ..data_engine.transformation import transformation_record
 from ..data_engine.engine import EngineResult
 from ..data_store import storage
 from ..workspace import can_access, workspace_owner
@@ -52,9 +54,15 @@ class DatasetSession:
         return now - self.last_access > config.SESSION_TTL_SECONDS
 
     def apply_clean(self, action: str, params: dict) -> tuple[EngineResult, str]:
+        started = time.perf_counter()
+        params = deepcopy(params)
         new_df, description = prepare_clean(self.engine.df, action, params)
         next_engine = analyze(new_df.reset_index(drop=True))
-        self.history.append({"engine": self.engine, "description": description})
+        record = transformation_record(action, params, self.engine.df, new_df, description,
+                                       self.engine.revision, next_engine.revision,
+                                       (time.perf_counter() - started) * 1000)
+        self.history.append({"engine": self.engine, "description": description,
+                             "transformation": record})
         self.engine = next_engine
         return self.engine, description
 
@@ -67,7 +75,8 @@ class DatasetSession:
 
     def cleaning_history(self) -> list[dict]:
         return [
-            {"description": h["description"], "step": i}
+            {"description": h["description"], "step": i,
+             "transformation": deepcopy(h.get("transformation"))}
             for i, h in enumerate(self.history)
         ]
 
@@ -81,9 +90,15 @@ class DatasetSession:
                                  file_size=file_size, file_type=file_type, favorite=favorite, owner=owner)
         session.last_access = last_access
         session.history = [
-            {"engine": analyze(entry["df"]), "description": entry["description"]}
+            {"engine": analyze(entry["df"]), "description": entry["description"],
+             "transformation": deepcopy(entry.get("transformation"))}
             for entry in history
         ]
+        for entry in session.history:
+            if entry['transformation']:
+                entry['engine'].revision = entry['transformation']['input_revision']
+        if session.history and session.history[-1]['transformation']:
+            session.engine.revision = session.history[-1]['transformation']['output_revision']
         return session
 
 
@@ -123,7 +138,8 @@ class SessionStore:
             session.created_at,
             session.last_access,
             session.engine.df,
-            [{"df": h["engine"].df, "description": h["description"]} for h in session.history],
+            [{"df": h["engine"].df, "description": h["description"],
+              "transformation": h.get("transformation")} for h in session.history],
             session.conversation,
             file_size=session.file_size,
             file_type=session.file_type,
