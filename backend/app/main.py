@@ -592,7 +592,7 @@ def preview_recipe(session_id: str, request: RecipeRequest):
     engine = _get_session_or_404(session_id).engine
     check_revision(request.expected_revision, engine.revision)
     try:
-        return {"revision": engine.revision, "reviews": replay(request.content, engine)}
+        return {"revision": engine.revision, **replay(request.content, engine)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

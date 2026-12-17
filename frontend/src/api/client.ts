@@ -210,8 +210,10 @@ export function getRecipe(id: string, revision: string) {
   return request<{ content: string }>(`/datasets/${id}/recipe?expected_revision=${encodeURIComponent(revision)}`);
 }
 
+type TableCounts = { rows: number; columns: number; blanks: number };
+
 export function previewRecipe(id: string, revision: string, content: string) {
-  return request<{ revision: string; reviews: Omit<CleanReview, "revision">[] }>(`/datasets/${id}/recipe/preview`, {
+  return request<{ revision: string; reviews: Omit<CleanReview, "revision">[]; before: TableCounts; after: TableCounts }>(`/datasets/${id}/recipe/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content, expected_revision: revision }),

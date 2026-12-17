@@ -260,6 +260,17 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
           </div>
           <p className="text-sm text-slate-400">Recipes include column names, filter values and saved replacements. Review the JSON before sharing.</p>
           {recipe && <>
+            <div aria-live="polite" className="space-y-2 rounded-xl border border-violet-400/25 bg-violet-500/[0.06] p-4 text-sm">
+              <table className="w-full text-right tabular-nums text-slate-300">
+                <caption className="pb-2 text-left font-semibold text-white">Recipe preview · {recipe.reviews.length} {recipe.reviews.length === 1 ? "step" : "steps"}</caption>
+                <thead><tr><th scope="col" className="text-left">Measure</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+                <tbody>{(["rows", "columns", "blanks"] as const).map(key => <tr key={key}>
+                  <th scope="row" className="py-1 text-left font-normal capitalize">{key === "blanks" ? "Blank cells" : key}</th>
+                  <td>{recipe.before[key].toLocaleString()}</td><td>{recipe.after[key].toLocaleString()}</td>
+                </tr>)}</tbody>
+              </table>
+              <p className="text-slate-400">Counts cover the full table. Removing rows or columns can also reduce blank cells.</p>
+            </div>
             {recipe.reviews.map((step, index) => <div className="space-y-2" key={index}>
               <p className="break-words text-sm font-medium">Step {index + 1} · {step.description}</p>
               <Impact review={step} />
