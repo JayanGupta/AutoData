@@ -18,6 +18,22 @@ from app.sessions.store import DatasetSession, SessionStore
 
 
 class TestCleaningReview(unittest.TestCase):
+    def test_explicit_date_formats_require_exact_valid_calendar_dates(self):
+        values = [" 2024-02-29 ", "2023-02-29", "2024-2-29", "02/29/2024",
+                  "2024-02-29 12:00:00", None, ""]
+        result, review = self.review(pd.DataFrame({"day": values}), "standardize_dates",
+                                    column="day", date_format="%Y-%m-%d")
+        self.assertEqual(result["day"].iloc[0], pd.Timestamp("2024-02-29"))
+        self.assertTrue(result["day"].iloc[1:].isna().all())
+        self.assertEqual(review["new_blanks"], 5)
+        dates = pd.DataFrame({"day": pd.to_datetime(["2024-01-01", None])})
+        unchanged, review = self.review(dates, "standardize_dates", column="day", date_format="%Y-%m-%d")
+        assert_frame_equal(dates, unchanged)
+        self.assertFalse(review["changed"])
+        with self.assertRaisesRegex(ValueError, "text column"):
+            prepare_clean(pd.DataFrame({"day": [20240101]}), "standardize_dates",
+                          {"column": "day", "date_format": "%Y-%m-%d"})
+
     def review(self, frame, action, **params):
         original = frame.copy(deep=True)
         result, description = prepare_clean(frame, action, params)

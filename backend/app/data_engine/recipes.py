@@ -4,7 +4,7 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .cleaning import prepare_clean, review_clean
+from .cleaning import DATE_FORMATS, prepare_clean, review_clean
 
 MAX_BYTES = 1024 * 1024
 MAX_STEPS = 50
@@ -37,6 +37,11 @@ class Step(StrictModel):
     def columns(self):
         """None denotes a whole-table operation requiring an exact schema."""
         action, params = self.operation, self.parameters
+        if action == "standardize_dates":
+            if (params.keys() == {"column", "date_format"} and isinstance(params["column"], str)
+                    and isinstance(params["date_format"], str) and params["date_format"] in DATE_FORMATS):
+                return [params["column"]]
+            raise ValueError("Choose an explicit date format and recreate this step before saving.")
         if action in WHOLE_TABLE and not params:
             return None
         if action == "drop_duplicates" and params.keys() == {"columns", "keep"}:

@@ -98,6 +98,7 @@ class AskRequest(BaseModel):
 
 class CleanRequest(BaseModel):
     action: str
+    date_format: str | None = None
     column: str | None = None
     value: str | int | float | None = None
     columns: list[str] | None = None

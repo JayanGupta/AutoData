@@ -10,6 +10,11 @@ from app.main import app
 
 class TestRecipes(unittest.TestCase):
     def setUp(self):
+        # Recipe integration tests deliberately exceed the interactive request budget.
+        # Throttling itself is covered separately in test_api.
+        budget = patch("app.config.RATE_LIMIT_REQUESTS", 10000)
+        budget.start()
+        self.addCleanup(budget.stop)
         self.client = TestClient(app)
 
     def upload(self, data):
@@ -106,3 +111,40 @@ class TestRecipes(unittest.TestCase):
         result = self.client.post(url, json=dict(content=content, expected_revision=revision))
         self.assertEqual(result.status_code, 400)
         self.assertIn("whole-table", result.text)
+
+    def test_explicit_dates_preview_replay_and_undo(self):
+        for date_format, expected in [("%d/%m/%Y", "2026-02-01"), ("%m/%d/%Y", "2026-01-02")]:
+            with self.subTest(date_format=date_format):
+                content = self.save(b"day,id\n01/02/2026,a\n29/02/2024,b\n",
+                                    dict(action="standardize_dates", column="day", date_format=date_format))
+                step = json.loads(content)["steps"][0]
+                self.assertEqual(step["parameters"]["date_format"], date_format)
+                path, revision = self.upload(b"id,day\na,01/02/2026\nb,31/02/2026\nc,\n")
+                payload = dict(content=content, expected_revision=revision)
+                before = self.client.get(path + "/rows").json()["rows"]
+                review = self.client.post(path + "/recipe/preview", json=payload)
+                self.assertEqual(review.status_code, 200, review.text)
+                self.assertEqual(review.json()["reviews"][0]["new_blanks"], 1)
+                self.assertEqual(self.client.get(path + "/rows").json()["rows"], before)
+                response = self.client.post(path + "/recipe/apply", json=payload)
+                self.assertEqual(response.status_code, 200, response.text)
+                rows = self.client.get(path + "/rows").json()["rows"]
+                self.assertTrue(rows[0]["day"].startswith(expected), rows)
+                self.assertIsNone(rows[1]["day"])
+                self.assertIsNone(rows[2]["day"])
+                self.client.post(path + "/clean/undo")
+                self.assertEqual(self.client.get(path + "/rows").json()["rows"], before)
+
+    def test_automatic_and_unknown_date_formats_cannot_be_replayed(self):
+        path, revision = self.upload(b"day,id\n2026-01-02,a\nbad,b\n")
+        for date_format in ("mixed", "%y-%m-%d", ""):
+            result = self.client.post(path + "/clean/preview",
+                                      json=dict(action="standardize_dates", column="day", date_format=date_format))
+            self.assertEqual(result.status_code, 400)
+            self.assertEqual(self.client.get(path).json()["revision"], revision)
+        response = self.client.post(path + "/clean", json=dict(action="standardize_dates", column="day"))
+        self.assertEqual(response.status_code, 200, response.text)
+        revision = response.json()["revision"]
+        result = self.client.get(path + "/recipe", params={"expected_revision": revision})
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("explicit date format", result.text)
