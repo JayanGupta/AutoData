@@ -83,6 +83,7 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
   const [keep, setKeep] = useState<"first" | "last">("first");
   const [fill, setFill] = useState("value");
   const [newType, setNewType] = useState("convert_numeric");
+  const [dateFormat, setDateFormat] = useState("%Y-%m-%d");
   const [value, setValue] = useState("");
   const [filter, setFilter] = useState<RowFilter>({ column: columns[0], operator: "equals", value: "" });
   const [review, setReview] = useState<CleanReview | null>(null);
@@ -103,7 +104,7 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
       if (fill !== "value") return ["fill_missing_numeric", { column, value: fill }];
       return ["fill_missing", { column, value }];
     }
-    if (action === "convert") return [newType, { column }];
+    if (action === "convert") return [newType, newType === "standardize_dates" ? { column, date_format: dateFormat } : { column }];
     if (action === "rename_column") return [action, { column, value }];
     return [action, COLUMN_ACTIONS.includes(action) ? { column } : {}];
   }
@@ -225,6 +226,15 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
               <option value="convert_numeric">Number</option><option value="standardize_dates">Date</option>
             </select>
             <span className="mt-1 block text-sm text-slate-400">Values that cannot be converted become blank.</span>
+          </label>}
+          {action === "convert" && newType === "standardize_dates" && <label className="block">
+            <span className="field-label">Date format in this column</span>
+            <select className="field" value={dateFormat} onChange={e => setDateFormat(e.target.value)}>
+              <option value="%Y-%m-%d">YYYY-MM-DD · 2026-12-17</option>
+              <option value="%d/%m/%Y">DD/MM/YYYY · 17/12/2026</option>
+              <option value="%m/%d/%Y">MM/DD/YYYY · 12/17/2026</option>
+            </select>
+            <span className="mt-1 block text-sm text-slate-400">Leading and trailing spaces are ignored. Use two digits for the month and day. Dates outside the chosen format become blank.</span>
           </label>}
           {needsValue && <label className="block"><span className="field-label">{action === "rename_column" ? "New column name" : "Replacement value"}</span>
             <input className="field" value={value} onChange={e => setValue(e.target.value)} />

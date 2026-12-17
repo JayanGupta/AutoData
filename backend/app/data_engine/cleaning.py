@@ -146,13 +146,33 @@ def lowercase_column(df: pd.DataFrame, column: str) -> tuple[pd.DataFrame, str]:
     return cleaned, f"Lowercased values in '{column}'"
 
 
-def standardize_dates(df: pd.DataFrame, column: str) -> tuple[pd.DataFrame, str]:
+DATE_FORMATS = {
+    "%Y-%m-%d": r"[0-9]{4}-[0-9]{2}-[0-9]{2}",
+    "%d/%m/%Y": r"[0-9]{2}/[0-9]{2}/[0-9]{4}",
+    "%m/%d/%Y": r"[0-9]{2}/[0-9]{2}/[0-9]{4}",
+}
+
+
+def standardize_dates(df: pd.DataFrame, column: str, date_format: str | None = None) -> tuple[pd.DataFrame, str]:
     _require_column(df, column)
+    if date_format is not None and date_format not in DATE_FORMATS:
+        raise ValueError("Choose YYYY-MM-DD, DD/MM/YYYY or MM/DD/YYYY.")
     cleaned = df.copy()
-    parsed = pd.to_datetime(cleaned[column], errors="coerce", format="mixed")
+    if date_format is None:
+        # Retain legacy API behavior. Automatic parsing cannot be saved in a recipe.
+        parsed = pd.to_datetime(cleaned[column], errors="coerce", format="mixed")
+    else:
+        if pd.api.types.is_datetime64_any_dtype(df[column]):
+            return cleaned, f"Column '{column}' already contains dates"
+        if pd.api.types.is_numeric_dtype(df[column]):
+            raise ValueError("Choose a text column containing formatted dates.")
+        text = cleaned[column].astype("string").str.strip()
+        matches = text.str.fullmatch(DATE_FORMATS[date_format], na=False)
+        parsed = pd.to_datetime(text.where(matches), errors="coerce", format=date_format, exact=True)
     before_bad = int(parsed.isna().sum() - cleaned[column].isna().sum())
     cleaned[column] = parsed
-    return cleaned, f"Parsed '{column}' as dates ({before_bad:,} unparseable value{'s' if before_bad != 1 else ''} removed)"
+    format_note = f" using {date_format}" if date_format is not None else " automatically"
+    return cleaned, f"Parsed '{column}' as dates{format_note} ({before_bad:,} unparseable value{'s' if before_bad != 1 else ''} removed)"
 
 
 def trim_all_whitespace(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:

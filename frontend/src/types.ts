@@ -173,6 +173,7 @@ export interface RowFilter {
 }
 
 export interface CleanParams {
+  date_format?: string;
   column?: string;
   value?: string | number | null;
   columns?: string[];
