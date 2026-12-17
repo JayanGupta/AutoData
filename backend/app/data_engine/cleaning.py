@@ -185,19 +185,28 @@ def trim_all_whitespace(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     return cleaned, f"Trimmed whitespace across all {count} text columns"
 
 
-def drop_empty_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
-    before = len(df.columns)
-    # Drop columns where missing percentage > 90% or all null
-    threshold = 0.90
-    cols_to_drop = [col for col in df.columns if df[col].isna().mean() >= threshold]
+def _removal_targets(df, columns, qualifies, condition):
+    if columns is None:
+        return [col for col in df.columns if qualifies(df[col])]
+    if not columns or len(columns) != len(set(columns)):
+        raise ValueError("Select distinct columns to remove.")
+    for col in columns:
+        _require_column(df, col)
+        if not qualifies(df[col]):
+            raise ValueError(f"Column '{col}' is no longer {condition}. Review this column before removing it.")
+    return columns
+
+
+def drop_empty_columns(df: pd.DataFrame, columns: list[str] | None = None) -> tuple[pd.DataFrame, str]:
+    cols_to_drop = _removal_targets(df, columns, lambda s: s.isna().mean() >= 0.90, "at least 90% missing")
     if not cols_to_drop:
         return df.copy(), "No predominantly empty columns found"
     cleaned = df.drop(columns=cols_to_drop)
-    return cleaned, f"Dropped {len(cols_to_drop)} empty or >90% missing column{'s' if len(cols_to_drop) != 1 else ''} ({', '.join(cols_to_drop)})"
+    return cleaned, f"Dropped {len(cols_to_drop)} column{'s' if len(cols_to_drop) != 1 else ''} with at least 90% missing values ({', '.join(cols_to_drop)})"
 
 
-def drop_constant_columns(df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
-    cols_to_drop = [col for col in df.columns if df[col].nunique(dropna=False) <= 1]
+def drop_constant_columns(df: pd.DataFrame, columns: list[str] | None = None) -> tuple[pd.DataFrame, str]:
+    cols_to_drop = _removal_targets(df, columns, lambda s: s.nunique(dropna=False) <= 1, "constant")
     if not cols_to_drop:
         return df.copy(), "No constant columns found"
     cleaned = df.drop(columns=cols_to_drop)
