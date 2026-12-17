@@ -4,7 +4,7 @@ from typing import Literal
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .cleaning import DATE_FORMATS, prepare_clean, review_clean
+from .cleaning import DATE_FORMATS, blank_cells, prepare_clean, review_clean
 
 MAX_BYTES = 1024 * 1024
 MAX_STEPS = 50
@@ -134,6 +134,11 @@ def export_recipe(history):
     return content
 
 
+def table_counts(df):
+    return {"rows": len(df), "columns": len(df.columns),
+            "blanks": sum(int(blank_cells(df[col]).sum()) for col in df.columns)}
+
+
 def replay(content, engine, staged=None):
     if len(content.encode()) > MAX_BYTES:
         raise ValueError("Recipe exceeds 1 MiB.")
@@ -161,4 +166,6 @@ def replay(content, engine, staged=None):
                 df = result.reset_index(drop=True)
         except (ValueError, OverflowError) as exc:
             raise ValueError(f"Step {i} ({step.operation}) failed. {exc}") from exc
-    return reviews
+    if staged is None:
+        # Measure the final table directly. Later steps can undo earlier edits.
+        return {"reviews": reviews, "before": table_counts(engine.df), "after": table_counts(df)}

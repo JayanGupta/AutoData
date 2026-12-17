@@ -33,6 +33,24 @@ class TestRecipes(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["content"]
 
+    def test_preview_measures_final_table_after_conversion_fill_and_removals(self):
+        data = b"id,amount,notes\na,bad,\na,3,ok\nb,7,\n"
+        content = self.save(data, dict(action="convert_numeric", column="amount"),
+                            dict(action="fill_missing_numeric", column="amount", value="median"),
+                            dict(action="drop_duplicates", columns=["id"], keep="first"),
+                            dict(action="drop_column", column="notes"))
+        path, revision = self.upload(data)
+        payload = dict(content=content, expected_revision=revision)
+        preview = self.client.post(path + "/recipe/preview", json=payload).json()
+        self.assertEqual(preview["reviews"][0]["new_blanks"], 1)
+        self.assertEqual(preview["before"], dict(rows=3, columns=3, blanks=2))
+        self.assertEqual(preview["after"], dict(rows=2, columns=2, blanks=0))
+        self.assertEqual(self.client.get(path).json()["revision"], revision)
+        response = self.client.post(path + "/recipe/apply", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.client.get(path + "/rows").json()["rows"],
+                         [dict(id="a", amount=5), dict(id="b", amount=7)])
+
     def test_frozen_median_rename_and_key_order(self):
         content = self.save(b"id,n\na,2\nb,6\na,\n",
                             dict(action="rename_column", column="n", value="amount"),
