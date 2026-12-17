@@ -12,6 +12,7 @@ COLUMN_ONLY = {"trim_whitespace", "lowercase_column", "convert_numeric",
                "drop_column", "drop_missing_in_column"}
 WITH_VALUE = {"rename_column", "fill_missing", "fill_missing_numeric", "keep_matching_rows"}
 WHOLE_TABLE = {"trim_all_whitespace", "drop_missing_rows"}
+GUARDED_REMOVALS = {"drop_empty_columns", "drop_constant_columns"}
 
 
 def kind(series):
@@ -37,6 +38,12 @@ class Step(StrictModel):
     def columns(self):
         """None denotes a whole-table operation requiring an exact schema."""
         action, params = self.operation, self.parameters
+        if action in GUARDED_REMOVALS:
+            targets = params.get("columns")
+            if (params.keys() == {"columns"} and isinstance(targets, list)
+                    and targets and len(set(targets)) == len(targets)):
+                return targets
+            raise ValueError("Column removal requires a saved list of distinct column names.")
         if action == "standardize_dates":
             if (params.keys() == {"column", "date_format"} and isinstance(params["column"], str)
                     and isinstance(params["date_format"], str) and params["date_format"] in DATE_FORMATS):
@@ -95,6 +102,12 @@ def export_recipe(history):
             raise ValueError(f"Step {i} lacks compatible history. Recreate it on the original data.")
         action = record["operation"]
         params = record["parameters"].copy()
+        if action in GUARDED_REMOVALS:
+            # Older structured histories also recorded the exact columns in the review.
+            targets = record.get("summary", {}).get("columns_removed")
+            if not targets:
+                raise ValueError(f"Step {i} has no recorded columns to remove.")
+            params = {"columns": targets}
         fills = record["resolved_parameters"].get("fill_values", {})
         if action == "fill_missing_numeric":
             params["value"] = fills[params["column"]]

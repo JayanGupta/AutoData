@@ -85,6 +85,51 @@ class TestRecipes(unittest.TestCase):
             self.assertEqual(response.status_code, 400, response.text)
         self.assertEqual(self.client.get(path + "/cleaning").json()["length"], 0)
 
+    def test_constant_removal_preserves_new_matches_and_round_trips(self):
+        content = self.save(b"id,a,b\n1,x,y\n2,x,y\n", dict(action="drop_constant_columns"))
+        path, revision = self.upload(b"b,new,id,a\nz,same,1,q\nz,same,2,q\n")
+        payload = dict(content=content, expected_revision=revision)
+        before = self.client.get(path + "/rows").json()["rows"]
+        preview = self.client.post(path + "/recipe/preview", json=payload).json()
+        self.assertCountEqual(preview["reviews"][0]["columns_removed"], ["a", "b"])
+        result = self.client.post(path + "/recipe/apply", json=payload)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.client.get(path + "/rows").json()["rows"],
+                         [{"id": 1, "new": "same"}, {"id": 2, "new": "same"}])
+        current = self.client.get(path).json()["revision"]
+        saved = self.client.get(path + "/recipe", params={"expected_revision": current}).json()
+        step = json.loads(saved["content"])["steps"][0]
+        self.assertCountEqual(step["parameters"]["columns"], ["a", "b"])
+        self.client.post(path + "/clean/undo")
+        self.assertEqual(self.client.get(path + "/rows").json()["rows"], before)
+
+    def test_sparse_removal_at_threshold_and_failed_replay(self):
+        def data(filled):
+            return ("id,note\n" + "".join(f"{i},{'x' if i < filled else ''}\n" for i in range(10))).encode()
+
+        content = self.save(data(1), dict(action="rename_column", column="id", value="key"),
+                            dict(action="drop_empty_columns"))
+        path, revision = self.upload(data(2))
+        for endpoint in ("preview", "apply"):
+            response = self.client.post(path + "/recipe/" + endpoint,
+                                        json=dict(content=content, expected_revision=revision))
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("Step 2", response.text)
+            self.assertIn("90%", response.text)
+            self.assertEqual(self.client.get(path).json()["revision"], revision)
+            self.assertEqual(self.client.get(path + "/cleaning").json()["length"], 0)
+
+    def test_unscoped_or_changed_constant_removal_is_rejected(self):
+        content = self.save(b"id,a\n1,x\n2,x\n", dict(action="drop_constant_columns"))
+        path, revision = self.upload(b"id,a\n1,x\n2,y\n")
+        recipe = json.loads(content)
+        for columns in (["a"], None, [], ["a", "a"], ["id"]):
+            recipe["steps"][0]["parameters"]["columns"] = columns
+            result = self.client.post(path + "/recipe/apply",
+                                      json=dict(content=json.dumps(recipe), expected_revision=revision))
+            self.assertEqual(result.status_code, 400, result.text)
+            self.assertEqual(self.client.get(path).json()["revision"], revision)
+
     def test_bulk_fill_only_targets_fitted_columns(self):
         content = self.save(b"a,b,c\n2,,4\n,10,4\n6,20,5\n", dict(action="fill_all_numeric_median"))
         self.assertEqual(len(json.loads(content)["steps"]), 2)

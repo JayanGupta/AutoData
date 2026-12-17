@@ -186,6 +186,8 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
               </div>
             </details>
           </div>
+          {(action === "drop_empty_columns" || action === "drop_constant_columns") &&
+            <p className="text-sm text-slate-400">Recipes only remove the columns listed in this preview. Replay stops if a saved column is missing or no longer meets the rule.</p>}
           {action === "drop_duplicates" && <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <label><span className="field-label">Find duplicates by</span>
