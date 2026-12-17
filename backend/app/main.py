@@ -21,6 +21,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from copy import copy
 
 from pathlib import Path
 from typing import Literal
@@ -36,6 +37,7 @@ from .ai import nlu
 from .ai.sql_runner import QueryError, run_query
 from .data_engine import preview_rows, rows_slice
 from .data_engine.cleaning import matching_rows, prepare_clean, review_clean
+from .data_engine.recipes import export_recipe, replay
 from .data_engine.dashboard import calculate_dashboard_metrics
 from .data_engine.loader import DataLoadError, fetch_google_sheet_tabs, load_dataframe, merge_dataframes
 from .data_store.storage import load_dashboard_layout, save_dashboard_layout
@@ -566,6 +568,49 @@ def undo_clean(session_id: str, expected_revision: str | None = None):
         snapshot = _snapshot(session.id)
         snapshot["cleaning"] = {"description": description, "history_length": len(session.history), "undone": True}
         return snapshot
+
+
+class RecipeRequest(BaseModel):
+    content: str
+    expected_revision: str
+
+
+@app.get("/api/datasets/{session_id}/recipe")
+def save_recipe(session_id: str, expected_revision: str):
+    session = _get_session_or_404(session_id)
+    with session.clean_lock:
+        check_revision(expected_revision, session.engine.revision)
+        try:
+            return {"content": export_recipe(session.history)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/datasets/{session_id}/recipe/preview")
+def preview_recipe(session_id: str, request: RecipeRequest):
+    engine = _get_session_or_404(session_id).engine
+    check_revision(request.expected_revision, engine.revision)
+    try:
+        return {"revision": engine.revision, "reviews": replay(request.content, engine)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/datasets/{session_id}/recipe/apply")
+def apply_recipe(session_id: str, request: RecipeRequest):
+    session = _get_session_or_404(session_id)
+    with session.clean_lock:
+        check_revision(request.expected_revision, session.engine.revision)
+        # Existing history entries and engines are immutable during cleaning.
+        staged = copy(session)
+        staged.history = session.history.copy()
+        try:
+            replay(request.content, session.engine, staged)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not store.commit_recipe(session, staged):
+            raise HTTPException(status_code=409, detail="Dataset is no longer available.")
+        return {"ok": True}
 
 
 @app.get("/api/datasets/{session_id}/cleaning")

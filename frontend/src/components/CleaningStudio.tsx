@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ApiError, previewClean } from "../api/client";
+import { ApiError, applyRecipe, getRecipe, previewClean, previewRecipe } from "../api/client";
 import { useDataset } from "../store/DatasetContext";
 import { useToast } from "../store/ToastContext";
 import type { AnalysisSnapshot, CleanParams, CleanReview, RowFilter } from "../types";
@@ -33,7 +33,7 @@ function cell(value: unknown): string {
   return String(value);
 }
 
-function Impact({ review }: { review: CleanReview }) {
+function Impact({ review }: { review: Omit<CleanReview, "revision"> }) {
   const columnChanges = [
     review.columns_removed.length ? "Removed columns · " + review.columns_removed.join(", ") : "",
     review.columns_added.length ? "New columns · " + review.columns_added.join(", ") : "",
@@ -86,7 +86,9 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
   const [value, setValue] = useState("");
   const [filter, setFilter] = useState<RowFilter>({ column: columns[0], operator: "equals", value: "" });
   const [review, setReview] = useState<CleanReview | null>(null);
-  const [busy, setBusy] = useState<"preview" | "apply" | "undo" | null>(null);
+  const [busy, setBusy] = useState<"preview" | "apply" | "undo" | "save" | "import" | "replay" | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [recipe, setRecipe] = useState<(Awaited<ReturnType<typeof previewRecipe>> & { content: string }) | null>(null);
   const [error, setError] = useState("");
   const profile = snapshot.columns.find(item => item.name === column);
   const numeric = ["integer", "float"].includes(profile?.inferred_type ?? "");
@@ -106,12 +108,31 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
     return [action, COLUMN_ACTIONS.includes(action) ? { column } : {}];
   }
 
-  async function run(mode: "preview" | "apply" | "undo") {
+  async function run(mode: "preview" | "apply" | "undo" | "save" | "import" | "replay", file?: File) {
     setBusy(mode);
     setError("");
     const [name, params] = operation();
     try {
-      if (mode === "preview") {
+      const id = snapshot.dataset.id;
+      if (mode === "save") {
+        const { content } = await getRecipe(id, snapshot.revision);
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+        link.download = "autodata-recipe.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      } else if (mode === "import" && file) {
+        setReview(null);
+        setRecipe(null);
+        if (file.size > 1024 * 1024) throw new Error("Choose a recipe up to 1 MiB.");
+        const content = await file.text();
+        setRecipe({ ...await previewRecipe(id, snapshot.revision, content), content });
+      } else if (mode === "replay" && recipe) {
+        await applyRecipe(id, recipe.revision, recipe.content);
+        setRecipe(null);
+        toast.success("Recipe applied. Undo restores one step at a time.");
+        await load(id);
+      } else if (mode === "preview") {
         const result = await previewClean(snapshot.dataset.id, name, params);
         if (result.revision !== snapshot.revision) throw new ApiError("The dataset changed. Review the current data and try again.", 409);
         setReview(result);
@@ -127,6 +148,7 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
       setReview(null);
       setError(message);
       if (cause instanceof ApiError && cause.status === 409) {
+        setRecipe(null);
         toast.error(message);
         try { await load(snapshot.dataset.id); } catch { setError("Reload the workspace to get the latest data."); }
       }
@@ -138,7 +160,7 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
   return (
     <Card title="Cleaning Studio" subtitle="Choose an operation and review its effect on your dataset.">
       <div className="space-y-4">
-        <fieldset disabled={busy !== null} className="min-w-0 space-y-4" onChange={() => { setReview(null); setError(""); }}>
+        <fieldset disabled={busy !== null || !!recipe} className="min-w-0 space-y-4" onChange={() => { setReview(null); setError(""); }}>
           <div>
             <span className="field-label">Operation</span>
             <details ref={menu} onKeyDown={e => {
@@ -212,9 +234,31 @@ export function CleaningStudio({ snapshot }: { snapshot: AnalysisSnapshot }) {
         </fieldset>
         {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
         {review && <Impact review={review} />}
-        {!review && <Button loading={busy === "preview"} disabled={!ready || busy !== null} onClick={() => void run("preview")}>Preview changes</Button>}
+        {!review && !recipe && <Button loading={busy === "preview"} disabled={!ready || busy !== null} onClick={() => void run("preview")}>Preview changes</Button>}
         {review?.changed && <Button loading={busy === "apply"} disabled={busy !== null} onClick={() => void run("apply")}>Apply changes</Button>}
-        {cleaningSteps.length > 0 && <div className="flex flex-wrap items-start justify-between gap-3 border-t border-white/10 pt-4">
+        <div className="space-y-3 border-t border-white/10 pt-4">
+          <div className="flex flex-wrap gap-3">
+            <input type="file" hidden accept=".json,application/json" ref={fileInput} onChange={event => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void run("import", file);
+            }} />
+            <Button variant="secondary" disabled={!!busy} loading={busy === "import"} onClick={() => fileInput.current?.click()}>Import recipe</Button>
+            {cleaningSteps.length > 0 && !recipe && <Button variant="secondary" disabled={!!busy} loading={busy === "save"} onClick={() => void run("save")}>Save recipe</Button>}
+          </div>
+          <p className="text-sm text-slate-400">Recipes include column names, filter values and saved replacements. Review the JSON before sharing.</p>
+          {recipe && <>
+            {recipe.reviews.map((step, index) => <div className="space-y-2" key={index}>
+              <p className="break-words text-sm font-medium">Step {index + 1} · {step.description}</p>
+              <Impact review={step} />
+            </div>)}
+            <div className="flex flex-wrap gap-3">
+              <Button disabled={!!busy || !recipe.reviews.some(step => step.changed)} loading={busy === "replay"} onClick={() => void run("replay")}>Apply recipe</Button>
+              <Button variant="secondary" disabled={!!busy} onClick={() => { setRecipe(null); setError(""); }}>Cancel</Button>
+            </div>
+          </>}
+        </div>
+        {cleaningSteps.length > 0 && !recipe && <div className="flex flex-wrap items-start justify-between gap-3 border-t border-white/10 pt-4">
           <details className="max-w-full text-sm text-slate-300">
             <summary className="cursor-pointer">Cleaning history ({cleaningSteps.length})</summary>
             <ol className="mt-2 list-decimal space-y-1 pl-5">{cleaningSteps.map(step => <li key={step.step}>{step.description}</li>)}</ol>
