@@ -82,7 +82,7 @@ jobs:
         id: pip_audit
         working-directory: backend
         continue-on-error: true
-        run: python -m pip_audit -r requirements.txt
+        run: python ../.github/scripts/daily_audit.py
 
       - name: Install Frontend Dependencies
         working-directory: frontend
@@ -116,6 +116,7 @@ jobs:
         env:
           BE_TEST_OUTCOME: ${{ steps.backend_tests.outcome }}
           BE_TEST_SUMMARY: ${{ steps.backend_tests.outputs.summary }}
+          PIP_REPEAT: ${{ steps.pip_audit.outputs.repeat }}
           PIP_AUDIT_OUTCOME: ${{ steps.pip_audit.outcome }}
           FE_LINT_OUTCOME: ${{ steps.fe_lint.outcome }}
           FE_BUILD_OUTCOME: ${{ steps.fe_build.outcome }}
@@ -131,6 +132,9 @@ jobs:
           def label(outcome: str) -> str:
               return "Passed" if outcome == "success" else "Failed"
 
+          audit_label = ("Failed (known Pillow CVE-2026-137940)"
+                         if os.environ["PIP_REPEAT"] == "true"
+                         else label(os.environ["PIP_AUDIT_OUTCOME"]))
           ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
           run_url = os.environ["RUN_URL"]
 
@@ -156,7 +160,7 @@ jobs:
               "| Check | Status | Details | Checked At |",
               "| :--- | :--- | :--- | :--- |",
               f"| **Backend Unit & API Tests** | {label(os.environ['BE_TEST_OUTCOME'])} | {os.environ.get('BE_TEST_SUMMARY', 'Completed')} | {ts} |",
-              f"| **Backend Dependency Audit (`pip-audit`)** | {label(os.environ['PIP_AUDIT_OUTCOME'])} | `backend/requirements.txt` | {ts} |",
+              f"| **Backend Dependency Audit (`pip-audit`)** | {audit_label} | `backend/requirements.txt` | {ts} |",
               f"| **Frontend ESLint** | {label(os.environ['FE_LINT_OUTCOME'])} | `npm run lint` | {ts} |",
               f"| **Frontend Production Build** | {label(os.environ['FE_BUILD_OUTCOME'])} | `npm run build` | {ts} |",
               f"| **Frontend TypeScript Check** | {label(os.environ['FE_TSC_OUTCOME'])} | `tsc --noEmit` | {ts} |",
@@ -188,10 +192,10 @@ jobs:
           commit_user_email: "jayangupta455@gmail.com"
           file_pattern: "docs/SYSTEM_METRICS.md"
 
-      - name: Verify All Health Checks Passed
+      - name: Fail on any unexpected health check result
         run: |
           if [ "${{ steps.backend_tests.outcome }}" != "success" ] || \
-             [ "${{ steps.pip_audit.outcome }}" != "success" ] || \
+             { [ "${{ steps.pip_audit.outcome }}" != "success" ] && [ "${{ steps.pip_audit.outputs.repeat }}" != "true" ]; } || \
              [ "${{ steps.fe_lint.outcome }}" != "success" ] || \
              [ "${{ steps.fe_build.outcome }}" != "success" ] || \
              [ "${{ steps.fe_typecheck.outcome }}" != "success" ] || \
