@@ -1,0 +1,41 @@
+name: Watch for Pillow security fix
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency: pillow-watch
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check advisory and Python 3.11 wheel availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          fix=$(gh api advisories/GHSA-rr9w-vmjp-9cg9 --jq '.vulnerabilities[] | select(.package.name == "pillow") | .first_patched_version // "pending"')
+          if [[ "$fix" == pending ]]; then
+            echo "Waiting for a patched Pillow release." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$fix" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! python -m pip download --only-binary=:all: --no-deps --python-version 3.11 "Pillow>=$fix"; then
+            echo "No compatible wheel downloaded yet." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          busy=$(gh run list -w daily_commit.yml -b main --json status --jq 'any(.[]; .status != "completed")')
+          if [[ "$busy" == true ]]; then
+            echo "Health check already active. Retry next cycle." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run daily_commit.yml --ref main -f pillow_fix="$fix"
+          echo "Requested full health check with Pillow >= $fix." >> "$GITHUB_STEP_SUMMARY"
